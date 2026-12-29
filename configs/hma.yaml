@@ -1,0 +1,129 @@
+# Hazard-monotone augmentation (HMA): settings of the article.
+# Every class reads its own section; the names under domains choose which classes are built.
+
+data:
+  records: records.csv            # cohort: outcome, trigger, onset and role of each record (in configs/)
+  folds: folds.csv                # fold of each group, five assignments (in configs/)
+  channel: T_surface_max          # corpus channel read as the surface temperature
+
+# decision windows and their targets
+windows:
+  stride_s: 10                    # one decision every 10 s
+  positive_lead_s: 300            # a window after the trigger and within 300 s of onset is positive
+  hot_temperature_c: 80           # a non-runaway record that reaches 80 degC is a hot non-runaway record
+  blocks:                         # the two observation windows read at a decision time
+    - {name: 60s, length_s: 60, samples: 60, rise_samples: 10}
+    - {name: 300s, length_s: 300, samples: 60, rise_samples: 12}
+  scale_quantile: 0.99            # scale of the rise in the first window, from training windows
+  scale_windows: 400              # at most this many windows per unit enter the scale
+  scale_floor: 0.1
+
+# data sources that are trained and evaluated together
+domains:
+  arc:
+    id: 1                         # enters the random seeds
+    sources: [ds12_arc]
+    stages: [temperature_shift, rate_transfer]
+    oversampler: tsmote
+    candidate_lead_s: null        # positive windows: within the positive lead only
+    candidate_exclude: []
+    onset_rule:                   # rule that marks a runaway in this source; transformed hot non-runaway records must stay below it
+      rate_c_per_s: 1.0           # 1 degC/s
+      hold_s: 2                   # held for 2 s
+      min_temperature_c: 60       # above 60 degC
+      rise_c: 50                  # then 50 degC more
+      within_s: 60                # within 60 s
+  others:
+    id: 0
+    sources: [ds01_bak, ds02_overcharge, ds03_warwick, ds04_osf, ds09_mech]
+    stages: [temperature_shift]
+    oversampler: null
+    candidate_lead_s: 900         # windows up to 900 s before onset are also drawn as positive
+    candidate_exclude: [ds09_mech]   # except those of indentation tests
+    onset_rule: null              # the sources define onset in different ways
+
+split:
+  seeds: [20, 21, 22, 23, 24, 25, 26, 27, 28, 29]
+  folds: 4
+  calibration:                    # non-runaway units set aside before training, drawn in this order
+    - {domain: arc, hot: null, units: 2}
+    - {domain: others, hot: true, units: 5}
+    - {domain: others, hot: false, units: 5}
+
+augmentation:
+  per_record: 4                   # transformed records made from each runaway or hot non-runaway record
+  ratio: 1.0                      # augmented windows per measured window at a training step
+  temperature_shift:
+    shift_c: [5, 25]              # size of the shift, uniform
+    ramp_c: [60, 140]             # no shift up to 60 degC, the full shift from 140 degC
+  rate_transfer:
+    strength: [0.5, 1.5]          # transfer strength lambda, uniform
+    donors: 5                     # donors come from the records nearest in maximum temperature
+    min_bins: 10                  # degrees that a dwell profile and a shared range need
+    dwell_floor_s: 0.2            # shortest time per degree
+    smooth_bins: 5                # degrees averaged in the log dwell time
+    profile_clip: 4.0             # the donor difference stays within a factor of 4
+    taper_bins: 5                 # degrees over which the difference fades at both ends
+    max_speedup: 2.0              # upper heating-rate bound
+    min_temperature_c: 80         # the hazard-monotone condition holds from this temperature
+    activation_energy:
+      fit_range_c: [120, 200]     # Arrhenius fit of the log heating rate
+      onset_margin_c: 10          # the fit stops this far below the temperature at onset
+      min_bins: 15                # degrees that a fit needs
+      min_records: 2              # fits that a design needs for its own median
+  tsmote:
+    share: 0.5                    # share of the augmented positive slots that take generated windows
+    windows: 4000                 # generated windows per split
+    max_lead_s: 900               # positive windows that may be mixed
+    negatives: 20000              # negative windows seen by the spy classifier
+    spy_fraction: 0.15
+    spy_quantile: 0.95
+    classifier: {max_iter: 60, learning_rate: 0.1, max_leaf_nodes: 8, min_samples_leaf: 40}
+
+training:
+  warmup_steps: 200               # steps that read measured windows only
+  steps: 2000
+  per_stratum: 16                 # windows drawn from each of the four strata at a step
+  balance_units: true             # equal draws per experimental unit
+  candidates: 4000                # measured positive candidates drawn per split
+
+# training conditions that are compared
+conditions:
+  none: {augment: false}          # measured windows only
+  hma: {augment: true}            # measured, transformed and generated windows
+
+model:
+  name: gbdt
+  rounds: 300
+  positive_weight: 3
+  seed_offset: 140000
+  params:
+    objective: binary:logistic
+    eta: 0.05
+    max_depth: 6
+    subsample: 0.8
+    colsample_bytree: 0.8
+    min_child_weight: 1
+    tree_method: hist
+    max_bin: 256
+    nthread: 1
+    eval_metric: logloss
+
+evaluation:
+  leads_s: [300, 120]
+  false_alarm_caps: [0.05, 0.10, 0.15, 0.20]   # share of hot non-runaway records with an alarm
+  role_weights: {evaluation: 1.0, held_out: 0.25}   # a held-out record is scored by all four folds of a seed
+  compare: [hma, none]            # difference reported with a bootstrap interval
+  bootstrap: {draws: 2000, seed: 156}
+
+# first entry of the seed of each random-number stream
+streams:
+  calibration: 1290
+  draw: 1311
+  slots: 1312
+  amount: 1370
+  candidates: 1340
+  donor: 131
+  shift: 1471
+  tsmote: 1334
+  share: 1472

@@ -1,0 +1,18 @@
+[project]
+name = "hazard-monotone-data-augmentation"
+version = "1.0.0"
+description = "Hazard-monotone data augmentation (HMA) for early warning of thermal runaway in lithium-ion batteries"
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "numpy==2.3.5",
+    "pandas==2.3.3",
+    "scipy==1.17.1",
+    "scikit-learn==1.8.0",
+    "xgboost==3.2.0",
+    "pyyaml==6.0.3",
+]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'win32'", "sys_platform == 'linux'"]

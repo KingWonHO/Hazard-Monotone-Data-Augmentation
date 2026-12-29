@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.venv/
+# the Zenodo corpus is unpacked under data/
+data/*
+!data/README.md
+results/
